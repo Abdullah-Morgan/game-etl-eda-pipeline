@@ -8,9 +8,23 @@
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
     body { background: #0f172a; color: #e2e8f0; padding: 24px; max-width: 1200px; margin: auto; }
-    header { margin-bottom: 28px; }
+    header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 16px; margin-bottom: 28px; }
     header h1 { font-size: 2rem; color: #f8fafc; margin-bottom: 6px; }
     header p { color: #94a3b8; }
+
+    .live-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .status-pill {
+      background: #1e293b; border: 1px solid #334155; padding: 8px 12px;
+      border-radius: 999px; font-size: 0.85rem; color: #cbd5e1;
+    }
+    .status-pill.live { border-color: #10b981; color: #34d399; }
+    .status-pill.fallback { border-color: #f59e0b; color: #fbbf24; }
+    .refresh-btn {
+      background: #6366f1; color: #fff; border: none; padding: 8px 14px;
+      border-radius: 8px; font-size: 0.9rem; font-weight: 600; cursor: pointer;
+    }
+    .refresh-btn:hover { background: #4f46e5; }
+    .refresh-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
     .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 28px; }
     .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 18px; }
@@ -18,7 +32,7 @@
     .card .value { font-size: 1.6rem; font-weight: 700; color: #38bdf8; }
     .card .sub { font-size: 0.85rem; color: #cbd5e1; margin-top: 4px; }
 
-    .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 20px; margin-bottom: 32px; }
+    .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 20px; margin-bottom: 32px; }
     .chart-box { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 18px; }
     .chart-box h2 { font-size: 1.05rem; margin-bottom: 12px; color: #f8fafc; }
 
@@ -28,7 +42,6 @@
     .year-meta { font-size: 0.9rem; color: #94a3b8; }
     .year-meta strong { color: #38bdf8; }
 
-    /* Year Tabs */
     .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
     .tab-btn {
       background: #0f172a; color: #cbd5e1; border: 1px solid #334155;
@@ -38,7 +51,6 @@
     .tab-btn:hover { border-color: #38bdf8; color: #f8fafc; }
     .tab-btn.active { background: #6366f1; border-color: #6366f1; color: #fff; }
 
-    /* Search & Sort Controls */
     .controls { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
     input, select {
       background: #0f172a; color: #f8fafc; border: 1px solid #334155;
@@ -46,7 +58,6 @@
     }
     input { flex: 1; min-width: 220px; }
 
-    /* Tables */
     .table-wrap { border: 1px solid #334155; border-radius: 10px; overflow-x: auto; }
     .scroll-table { max-height: 360px; overflow-y: auto; }
     table { width: 100%; border-collapse: collapse; text-align: left; }
@@ -61,8 +72,14 @@
 </head>
 <body>
   <header>
-    <h1>🎮 Video Game Quality Trends (2010–2026)</h1>
-    <p>ETL + EDA Pipeline powered by RAWG API, Pydantic, and Pandas — Top 5 User-Rated Games per Year</p>
+    <div>
+      <h1>🎮 Video Game Quality Trends (2010–2026)</h1>
+      <p>Live ETL + EDA Pipeline powered by RAWG API, Pydantic, and Pandas</p>
+    </div>
+    <div class="live-bar">
+      <span class="status-pill" id="statusPill">⏳ Fetching live RAWG data...</span>
+      <button class="refresh-btn" id="refreshBtn" onclick="loadData()">🔄 Refresh Live Data</button>
+    </div>
   </header>
 
   <section class="cards" id="kpi-cards"></section>
@@ -78,7 +95,6 @@
     </div>
   </section>
 
-  <!-- Section 1: Year Tabs (Only 5 games shown at a time) -->
   <section class="section-block">
     <div class="section-header">
       <h2>📅 Top 5 Games by Year</h2>
@@ -101,7 +117,6 @@
     </div>
   </section>
 
-  <!-- Section 2: Separate Search & Sort Across All Years -->
   <section class="section-block">
     <div class="section-header">
       <h2>🔍 Search & Sort All Games</h2>
@@ -137,16 +152,41 @@
   <script>
     let allGames = [];
     let yearlyStats = {};
+    let ratingChartInstance = null;
+    let engagementChartInstance = null;
 
-    async function init() {
-      const res = await fetch('./data.json');
-      const data = await res.json();
+    async function loadData() {
+      const pill = document.getElementById('statusPill');
+      const btn = document.getElementById('refreshBtn');
+      pill.className = 'status-pill';
+      pill.textContent = '⏳ Running live ETL from RAWG API...';
+      btn.disabled = true;
+
+      let data;
+      try {
+        const res = await fetch('/api/live', { cache: 'no-store' });
+        if (!res.ok) throw new Error('Live API returned ' + res.status);
+        data = await res.json();
+        pill.className = 'status-pill live';
+        pill.textContent = `🟢 Live RAWG API · Updated ${data.fetched_at}`;
+      } catch (err) {
+        const fallback = await fetch('./data.json');
+        data = await fallback.json();
+        pill.className = 'status-pill fallback';
+        pill.textContent = '🟡 Cached snapshot (Live API unavailable)';
+      } finally {
+        btn.disabled = false;
+      }
+
+      renderDashboard(data);
+    }
+
+    function renderDashboard(data) {
       const s = data.summary;
       allGames = data.games;
-
+      yearlyStats = {};
       data.yearly.forEach(y => { yearlyStats[y.release_year] = y; });
 
-      // 1. KPI Cards
       document.getElementById('kpi-cards').innerHTML = `
         <div class="card">
           <div class="label">Best Year in Gaming</div>
@@ -170,12 +210,14 @@
         </div>
       `;
 
-      // 2. Charts
       const years = data.yearly.map(y => y.release_year);
       const avgRatings = data.yearly.map(y => y.avg_rating);
       const counts = data.yearly.map(y => y.total_ratings_count);
 
-      new Chart(document.getElementById('ratingChart'), {
+      if (ratingChartInstance) ratingChartInstance.destroy();
+      if (engagementChartInstance) engagementChartInstance.destroy();
+
+      ratingChartInstance = new Chart(document.getElementById('ratingChart'), {
         type: 'line',
         data: {
           labels: years,
@@ -197,7 +239,7 @@
         }
       });
 
-      new Chart(document.getElementById('engagementChart'), {
+      engagementChartInstance = new Chart(document.getElementById('engagementChart'), {
         type: 'bar',
         data: {
           labels: years,
@@ -217,8 +259,8 @@
         }
       });
 
-      // 3. Build Year Tabs (default to Best Year)
       const tabsEl = document.getElementById('yearTabs');
+      tabsEl.innerHTML = '';
       years.forEach(yr => {
         const btn = document.createElement('button');
         btn.className = 'tab-btn';
@@ -228,10 +270,6 @@
         tabsEl.appendChild(btn);
       });
       selectYear(s.best_year);
-
-      // 4. Hook up Search & Sort
-      document.getElementById('searchInput').addEventListener('input', updateSearchTable);
-      document.getElementById('sortSelect').addEventListener('change', updateSearchTable);
       updateSearchTable();
     }
 
@@ -290,7 +328,9 @@
       `).join('');
     }
 
-    init();
+    document.getElementById('searchInput').addEventListener('input', updateSearchTable);
+    document.getElementById('sortSelect').addEventListener('change', updateSearchTable);
+    loadData();
   </script>
 </body>
 </html>
